@@ -1,5 +1,6 @@
 pluginManagement {
     repositories {
+<<<<<<< HEAD
         google {
             content {
                 includeGroupByRegex("com\\.android.*")
@@ -7,20 +8,27 @@ pluginManagement {
                 includeGroupByRegex("androidx.*")
             }
         }
+=======
+        google()
+>>>>>>> 1234b5a6 (Kotlin dosyaları eklendi)
         mavenCentral()
         gradlePluginPortal()
     }
 }
+<<<<<<< HEAD
 
 plugins {
     id("org.gradle.toolchains.foojay-resolver-convention") version("1.0.0")
 }
 
+=======
+>>>>>>> 1234b5a6 (Kotlin dosyaları eklendi)
 dependencyResolutionManagement {
     repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
     repositories {
         google()
         mavenCentral()
+<<<<<<< HEAD
         maven("https://jitpack.io")
     }
 }
@@ -42,3 +50,9 @@ include(":Terracotta")
 include(":InputMap")
 include(":Guide")
 include(":PetLib")
+=======
+    }
+}
+rootProject.name = "Nexora"
+include(":app")
+>>>>>>> 1234b5a6 (Kotlin dosyaları eklendi)

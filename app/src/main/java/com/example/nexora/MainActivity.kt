@@ -1,3 +1,5 @@
+@file:OptIn(ExperimentalMaterial3Api::class)
+
 package com.example.nexora
 
 import android.os.Bundle
@@ -10,6 +12,7 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -24,6 +27,7 @@ import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -49,22 +53,31 @@ class MainActivity : ComponentActivity() {
 
 data class ChatItem(val role: String, val text: String)
 
+class Session(var title: String) {
+    val messages = mutableStateListOf<ChatItem>()
+}
+
+private fun setAssistant(s: Session, text: String) {
+    if (s.messages.isNotEmpty()) s.messages[s.messages.lastIndex] = ChatItem("assistant", text)
+}
+
 @Composable
 fun ChatScreen() {
     val context = LocalContext.current
     val main = remember { Handler(Looper.getMainLooper()) }
-    val chat = remember { mutableStateListOf<ChatItem>() }
+    val sessions = remember { mutableStateListOf(Session("Yeni sohbet")) }
+    var current by remember { mutableIntStateOf(0) }
     var input by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
     var showSettings by remember { mutableStateOf(false) }
+    val drawerState = rememberDrawerState(DrawerValue.Closed)
+    val scope = rememberCoroutineScope()
+    val session = sessions[current]
     val listState = rememberLazyListState()
 
-    LaunchedEffect(chat.size, chat.lastOrNull()?.text) {
-        if (chat.isNotEmpty()) listState.animateScrollToItem(chat.size - 1)
-    }
-
-    fun setLast(text: String) {
-        if (chat.isNotEmpty()) chat[chat.lastIndex] = ChatItem("assistant", text)
+    val lastText = session.messages.lastOrNull()?.text ?: ""
+    LaunchedEffect(current, session.messages.size, lastText) {
+        if (session.messages.isNotEmpty()) listState.animateScrollToItem(session.messages.size - 1)
     }
 
     fun send() {
@@ -78,9 +91,11 @@ fun ChatScreen() {
             return
         }
 
-        val history = chat.map { Msg(it.role, it.text) } + Msg("user", text)
-        chat.add(ChatItem("user", text))
-        chat.add(ChatItem("assistant", ""))
+        val target = session
+        val history = target.messages.map { Msg(it.role, it.text) } + Msg("user", text)
+        if (target.messages.isEmpty()) target.title = text.take(30)
+        target.messages.add(ChatItem("user", text))
+        target.messages.add(ChatItem("assistant", ""))
         input = ""
         busy = true
         val model = Prefs.model(context)
@@ -91,51 +106,121 @@ fun ChatScreen() {
                 GeminiApi.stream(key, model, history) { piece ->
                     acc += piece
                     val snapshot = acc
-                    main.post { setLast(snapshot) }
+                    main.post { setAssistant(target, snapshot) }
                 }
-                if (acc.isEmpty()) main.post { setLast("(Boş cevap geldi)") }
+                if (acc.isEmpty()) main.post { setAssistant(target, "(Boş cevap geldi)") }
             } catch (e: Exception) {
                 val msg = "Hata: ${e.message ?: e.javaClass.simpleName}"
-                main.post { setLast(msg) }
+                main.post { setAssistant(target, msg) }
             } finally {
                 main.post { busy = false }
             }
         }.start()
     }
 
-    Column(modifier = Modifier.fillMaxSize().padding(horizontal = 12.dp)) {
-        Row(
-            modifier = Modifier.fillMaxWidth().padding(vertical = 12.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Text("Nexora AI", style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
-            TextButton(onClick = { chat.clear() }, enabled = !busy) { Text("Temizle") }
-            TextButton(onClick = { showSettings = true }) { Text("Ayarlar") }
+    ModalNavigationDrawer(
+        drawerState = drawerState,
+        drawerContent = {
+            ModalDrawerSheet {
+                Column(modifier = Modifier.fillMaxHeight()) {
+                    Text(
+                        "Sohbetler",
+                        style = MaterialTheme.typography.titleMedium,
+                        modifier = Modifier.padding(16.dp)
+                    )
+                    NavigationDrawerItem(
+                        label = { Text("+ Yeni sohbet") },
+                        selected = false,
+                        onClick = {
+                            sessions.add(0, Session("Yeni sohbet"))
+                            current = 0
+                            scope.launch { drawerState.close() }
+                        },
+                        modifier = Modifier.padding(NavigationDrawerItemDefaults.ItemPadding)
+                    )
+                    LazyColumn(modifier = Modifier.weight(1f)) {
+                        itemsIndexed(sessions) { i, s ->
+                            NavigationDrawerItem(
+                                label = { Text(s.title, maxLines = 1) },
+                                selected = i == current,
+                                onClick = {
+                                    current = i
+                                    scope.launch { drawerState.close() }
+                                },
+                                modifier = Modifier.padding(NavigationDrawerItemDefaults.ItemPadding)
+                            )
+                        }
+                    }
+                    NavigationDrawerItem(
+                        label = { Text("Bu sohbeti temizle") },
+                        selected = false,
+                        onClick = {
+                            session.messages.clear()
+                            session.title = "Yeni sohbet"
+                            scope.launch { drawerState.close() }
+                        },
+                        modifier = Modifier.padding(NavigationDrawerItemDefaults.ItemPadding)
+                    )
+                    NavigationDrawerItem(
+                        label = { Text("Ayarlar") },
+                        selected = false,
+                        onClick = {
+                            showSettings = true
+                            scope.launch { drawerState.close() }
+                        },
+                        modifier = Modifier.padding(NavigationDrawerItemDefaults.ItemPadding)
+                    )
+                }
+            }
         }
-
-        LazyColumn(
-            state = listState,
-            modifier = Modifier.weight(1f),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-            items(chat) { item -> Bubble(item) }
-        }
-
-        Row(
-            modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
-            verticalAlignment = Alignment.Bottom
-        ) {
-            OutlinedTextField(
-                value = input,
-                onValueChange = { input = it },
-                modifier = Modifier.weight(1f),
-                placeholder = { Text("Bir şey sor veya kod iste...") },
-                maxLines = 5,
-                shape = RoundedCornerShape(16.dp)
-            )
-            Spacer(Modifier.width(8.dp))
-            Button(onClick = { send() }, enabled = !busy && input.isNotBlank()) {
-                Text(if (busy) "..." else "Gönder")
+    ) {
+        Scaffold(
+            topBar = {
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    TextButton(onClick = { scope.launch { drawerState.open() } }) {
+                        Text("≡", style = MaterialTheme.typography.titleLarge)
+                    }
+                    Text(
+                        session.title,
+                        style = MaterialTheme.typography.titleMedium,
+                        maxLines = 1,
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+            },
+            bottomBar = {
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(12.dp),
+                    verticalAlignment = Alignment.Bottom
+                ) {
+                    OutlinedTextField(
+                        value = input,
+                        onValueChange = { input = it },
+                        modifier = Modifier.weight(1f),
+                        placeholder = { Text("Bir şey sor veya kod iste...") },
+                        maxLines = 5,
+                        shape = RoundedCornerShape(28.dp)
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Button(onClick = { send() }, enabled = !busy && input.isNotBlank()) {
+                        Text(if (busy) "..." else "Gönder")
+                    }
+                }
+            }
+        ) { padding ->
+            LazyColumn(
+                state = listState,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(padding)
+                    .padding(horizontal = 12.dp),
+                contentPadding = PaddingValues(vertical = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                items(session.messages) { item -> Bubble(item) }
             }
         }
     }
@@ -221,8 +306,9 @@ fun SettingsDialog(onDismiss: () -> Unit) {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedTextField(
                     value = key,
-                    onValueChange = { key = it },
+                    onValueChange = { key = it }xx,
                     label = { Text("OpenRouter API key") },
+                    single
                     singleLine = true,
                     visualTransformation = PasswordVisualTransformation(),
                     modifier = Modifier.fillMaxWidth()
